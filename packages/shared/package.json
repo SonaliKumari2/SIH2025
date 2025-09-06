@@ -1,0 +1,11 @@
+{
+  "name": "@ecoquest/shared",
+  "version": "1.0.0",
+  "description": "EcoQuest shared utilities and constants",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo 'No tests for shared package'"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}
