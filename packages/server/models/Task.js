@@ -83,4 +83,3 @@ taskSchema.methods.toggleStatus = function () {
 const Task = mongoose.model('Task', taskSchema);
 
 module.exports = { Task, ALLOWED_STATUS };
-
