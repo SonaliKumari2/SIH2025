@@ -4,6 +4,8 @@ const User = require('../models/User');
 const { EcoPointTransaction } = require('../models/EcoPointTransaction');
 const { Submission } = require('../models/Submission');
 const { ChallengeInstance } = require('../models/ChallengeInstance');
+const { Task } = require('../models/Task');
+const { TaskProgress } = require('../models/TaskProgress');
 
 const router = express.Router();
 
@@ -31,10 +33,13 @@ router.get(
         0
       );
 
-      // Get user's active challenges (placeholder for now)
+      // Get user's active challenges (available challenges for the user's school)
+      const now = new Date();
+      const userSchoolId = req.user.schoolId;
       const activeChallenges = await ChallengeInstance.find({
-        participants: userId,
-        status: 'active',
+        schoolId: userSchoolId,
+        startAt: { $lte: now },
+        endAt: { $gte: now },
       })
         .populate('templateId', 'title description category points')
         .limit(5)
@@ -51,6 +56,29 @@ router.get(
 
       // Get recent eco-point history
       const recentTransactions = ecoPointTransactions.slice(0, 10);
+
+      // Get user's XP and level information
+      const user = await User.findById(userId).select(
+        'xp level currentStreak longestStreak'
+      );
+      const xpForNextLevel = user.getXPForNextLevel();
+
+      // Get task progress information
+      const taskProgress = await TaskProgress.findByStudent(userId);
+      const taskStats = {
+        inProgress: taskProgress.filter(p => p.status === 'in-progress').length,
+        completed: taskProgress.filter(p => p.status === 'completed').length,
+        total: taskProgress.length,
+      };
+
+      // Get recent task completions for activity
+      const recentCompletions = await TaskProgress.find({
+        studentId: userId,
+        status: 'completed',
+      })
+        .populate('taskId', 'title points')
+        .sort({ completedAt: -1 })
+        .limit(5);
 
       res.json({
         success: true,
@@ -69,6 +97,17 @@ router.get(
             pending: submissions.filter(s => s.status === 'pending').length,
             approved: submissions.filter(s => s.status === 'approved').length,
             rejected: submissions.filter(s => s.status === 'rejected').length,
+          },
+          gamification: {
+            xp: user.xp,
+            level: user.level,
+            xpForNextLevel,
+            currentStreak: user.currentStreak,
+            longestStreak: user.longestStreak,
+          },
+          tasks: {
+            progress: taskStats,
+            recentCompletions,
           },
         },
       });
@@ -150,6 +189,19 @@ router.get(
         teacherSchoolId ? { userId: { $in: students.map(s => s._id) } } : {}
       );
 
+      // Get teacher's tasks with acceptance counts
+      const teacherId = req.user._id;
+      const teacherTasks = await Task.find({ assignedBy: teacherId })
+        .populate('assignedBy', 'name email')
+        .sort({ createdAt: -1 });
+
+      const tasksWithCounts = teacherTasks.map(task => {
+        const taskObj = task.toObject();
+        taskObj.acceptedCount = task.acceptedBy.length;
+        taskObj.declinedCount = task.declinedBy.length;
+        return taskObj;
+      });
+
       res.json({
         success: true,
         data: {
@@ -161,6 +213,14 @@ router.get(
             pending: pendingSubmissions,
             pendingCount: pendingSubmissions.length,
             totalCount: totalSubmissions,
+          },
+          tasks: {
+            list: tasksWithCounts,
+            count: tasksWithCounts.length,
+            totalAcceptances: tasksWithCounts.reduce(
+              (sum, task) => sum + task.acceptedCount,
+              0
+            ),
           },
           school: {
             id: teacherSchoolId,

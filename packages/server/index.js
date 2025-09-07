@@ -17,15 +17,18 @@ const gamificationRoutes = require('./routes/gamification');
 const leaderboardRoutes = require('./routes/leaderboards');
 const dashboardRoutes = require('./routes/dashboard');
 const taskRoutes = require('./routes/tasks');
+const seedRoutes = require('./routes/seed');
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5001;
 
 // Connect to MongoDB and initialize badges
 connectDB().then(() => {
   // Initialize default badges after DB connection
   if (process.env.NODE_ENV !== 'test') {
-    BadgeEngine.initializeDefaultBadges().catch(console.error);
+    BadgeEngine.initializeDefaultBadges().catch(err => {
+      console.error('Failed to initialize badges:', err);
+    });
   }
 });
 
@@ -38,8 +41,8 @@ app.use(
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
 );
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '100mb' }));
+app.use(express.urlencoded({ extended: true, limit: '100mb' }));
 app.use(cookieParser());
 app.use(morgan('combined'));
 // Static uploads
@@ -57,6 +60,7 @@ app.use('/api/v1', gamificationRoutes);
 app.use('/api/v1/leaderboards', leaderboardRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/tasks', taskRoutes);
+app.use('/api/v1/seed', seedRoutes);
 
 // Error handling middleware
 app.use(errors()); // Celebrate validation errors

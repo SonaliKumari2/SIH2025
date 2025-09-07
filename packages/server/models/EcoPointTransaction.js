@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 
-const ALLOWED_SOURCES = ['submission', 'bonus', 'admin'];
+const ALLOWED_SOURCES = ['submission', 'bonus', 'admin', 'task_approval'];
 
 const ecoPointTransactionSchema = new mongoose.Schema(
   {
