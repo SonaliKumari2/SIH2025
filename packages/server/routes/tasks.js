@@ -1,7 +1,11 @@
 const express = require('express');
 const { body, validationResult } = require('express-validator');
 const { protect, authorizeRoles } = require('../middleware/auth');
+const { proofUpload } = require('../middleware/upload');
 const { Task } = require('../models/Task');
+const { TaskProgress } = require('../models/TaskProgress');
+const User = require('../models/User');
+const { EcoPointTransaction } = require('../models/EcoPointTransaction');
 
 const router = express.Router();
 
@@ -32,9 +36,17 @@ router.post(
   validateTask,
   async (req, res, next) => {
     try {
+      console.log('Task creation request received');
+      console.log(
+        'User:',
+        req.user ? { id: req.user._id, role: req.user.role } : 'No user'
+      );
+      console.log('Request body:', req.body);
+
       // Check for validation errors
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
+        console.log('Validation errors:', errors.array());
         return res.status(400).json({
           success: false,
           message: 'Validation failed',
@@ -111,10 +123,44 @@ router.get('/', protect, async (req, res, next) => {
     const total = await Task.countDocuments(query);
     const totalPages = Math.ceil(total / parseInt(limit));
 
+    // Add acceptance status and progress for current user (if student)
+    const tasksWithStatus = await Promise.all(
+      tasks.map(async task => {
+        const taskObj = task.toObject();
+        if (userRole === 'student') {
+          taskObj.isAcceptedByMe = task.isAcceptedBy(userId);
+          taskObj.isDeclinedByMe = task.isDeclinedBy(userId);
+
+          // Add progress information
+          const taskProgress = await TaskProgress.findOne({
+            taskId: task._id,
+            studentId: userId,
+          });
+
+          if (taskProgress) {
+            taskObj.progressStatus = taskProgress.status;
+            taskObj.progress = taskProgress.progress;
+            taskObj.startedAt = taskProgress.startedAt;
+            taskObj.completedAt = taskProgress.completedAt;
+            taskObj.reflections = taskProgress.reflections;
+          } else {
+            taskObj.progressStatus = null;
+            taskObj.progress = 0;
+          }
+        }
+        // Add acceptance counts for teachers
+        if (userRole === 'teacher' || userRole === 'admin') {
+          taskObj.acceptedCount = task.acceptedBy.length;
+          taskObj.declinedCount = task.declinedBy.length;
+        }
+        return taskObj;
+      })
+    );
+
     res.json({
       success: true,
       data: {
-        tasks,
+        tasks: tasksWithStatus,
         pagination: {
           current: parseInt(page),
           total: totalPages,
@@ -127,6 +173,78 @@ router.get('/', protect, async (req, res, next) => {
     next(error);
   }
 });
+
+/**
+ * @route GET /api/v1/tasks/review-queue
+ * @desc Get review queue for teachers
+ * @access Private (Teacher/Admin)
+ */
+router.get(
+  '/review-queue',
+  protect,
+  authorizeRoles('teacher', 'admin'),
+  async (req, res, next) => {
+    try {
+      const teacherId = req.user.role === 'admin' ? null : req.user._id;
+      const reviewQueue = await TaskProgress.getReviewQueue(teacherId);
+
+      res.json({
+        success: true,
+        data: {
+          reviewQueue,
+          count: reviewQueue.length,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route GET /api/v1/tasks/progress
+ * @desc Get current student's task progress records
+ * @access Private (Student)
+ */
+router.get(
+  '/progress',
+  protect,
+  authorizeRoles('student'),
+  async (req, res, next) => {
+    try {
+      const { status, limit = 20, page = 1 } = req.query;
+
+      const progressRecords = await TaskProgress.findByStudent(
+        req.user._id,
+        status
+      )
+        .limit(parseInt(limit))
+        .skip((parseInt(page) - 1) * parseInt(limit));
+
+      const total = await TaskProgress.countDocuments({
+        studentId: req.user._id,
+        ...(status && { status }),
+      });
+
+      const totalPages = Math.ceil(total / parseInt(limit));
+
+      res.json({
+        success: true,
+        data: {
+          progressRecords,
+          pagination: {
+            current: parseInt(page),
+            total: totalPages,
+            count: progressRecords.length,
+            totalRecords: total,
+          },
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 /**
  * @route GET /api/v1/tasks/:id
@@ -155,9 +273,21 @@ router.get('/:id', protect, async (req, res, next) => {
       });
     }
 
+    // Add acceptance status for current user
+    const taskObj = task.toObject();
+    if (req.user.role === 'student') {
+      taskObj.isAcceptedByMe = task.isAcceptedBy(req.user._id);
+      taskObj.isDeclinedByMe = task.isDeclinedBy(req.user._id);
+    }
+    // Add acceptance counts for teachers
+    if (req.user.role === 'teacher' || req.user.role === 'admin') {
+      taskObj.acceptedCount = task.acceptedBy.length;
+      taskObj.declinedCount = task.declinedBy.length;
+    }
+
     res.json({
       success: true,
-      data: task,
+      data: taskObj,
     });
   } catch (error) {
     next(error);
@@ -314,6 +444,659 @@ router.delete(
   }
 );
 
+/**
+ * @route POST /api/v1/tasks/:id/accept
+ * @desc Accept a task (students only)
+ * @access Private (Student)
+ */
+router.post(
+  '/:id/accept',
+  protect,
+  authorizeRoles('student'),
+  async (req, res, next) => {
+    try {
+      const task = await Task.findById(req.params.id);
+
+      if (!task) {
+        return res.status(404).json({
+          success: false,
+          message: 'Task not found',
+        });
+      }
+
+      // Check if task is active
+      if (task.status !== 'active') {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot accept an inactive task',
+        });
+      }
+
+      // Check if already accepted
+      if (task.isAcceptedBy(req.user._id)) {
+        return res.status(400).json({
+          success: false,
+          message: 'You have already accepted this task',
+        });
+      }
+
+      // Accept the task
+      await task.acceptTask(req.user._id);
+      await task.populate('assignedBy', 'name email');
+
+      res.json({
+        success: true,
+        message: 'Task accepted successfully',
+        data: {
+          taskId: task._id,
+          title: task.title,
+          acceptedBy: task.acceptedBy.length,
+          isAccepted: true,
+          isDeclined: false,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route POST /api/v1/tasks/:id/decline
+ * @desc Decline a task (students only)
+ * @access Private (Student)
+ */
+router.post(
+  '/:id/decline',
+  protect,
+  authorizeRoles('student'),
+  async (req, res, next) => {
+    try {
+      const task = await Task.findById(req.params.id);
+
+      if (!task) {
+        return res.status(404).json({
+          success: false,
+          message: 'Task not found',
+        });
+      }
+
+      // Check if task is active
+      if (task.status !== 'active') {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot decline an inactive task',
+        });
+      }
+
+      // Check if already declined
+      if (task.isDeclinedBy(req.user._id)) {
+        return res.status(400).json({
+          success: false,
+          message: 'You have already declined this task',
+        });
+      }
+
+      // Decline the task
+      await task.declineTask(req.user._id);
+      await task.populate('assignedBy', 'name email');
+
+      res.json({
+        success: true,
+        message: 'Task declined successfully',
+        data: {
+          taskId: task._id,
+          title: task.title,
+          declinedBy: task.declinedBy.length,
+          isAccepted: false,
+          isDeclined: true,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route POST /api/v1/tasks/:id/start
+ * @desc Start a task (students only)
+ * @access Private (Student)
+ */
+router.post(
+  '/:id/start',
+  protect,
+  authorizeRoles('student'),
+  async (req, res, next) => {
+    try {
+      const task = await Task.findById(req.params.id);
+
+      if (!task) {
+        return res.status(404).json({
+          success: false,
+          message: 'Task not found',
+        });
+      }
+
+      // Check if task is active
+      if (task.status !== 'active') {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot start an inactive task',
+        });
+      }
+
+      // Check if student has accepted the task
+      if (!task.isAcceptedBy(req.user._id)) {
+        return res.status(400).json({
+          success: false,
+          message: 'You must accept the task before starting it',
+        });
+      }
+
+      // Check if progress record already exists
+      let taskProgress = await TaskProgress.findOne({
+        taskId: req.params.id,
+        studentId: req.user._id,
+      });
+
+      if (taskProgress) {
+        if (taskProgress.status === 'in-progress') {
+          return res.status(400).json({
+            success: false,
+            message: 'Task is already in progress',
+          });
+        } else if (taskProgress.status === 'completed') {
+          return res.status(400).json({
+            success: false,
+            message: 'Task is already completed',
+          });
+        }
+      } else {
+        // Create new progress record
+        taskProgress = new TaskProgress({
+          taskId: req.params.id,
+          studentId: req.user._id,
+          status: 'accepted',
+        });
+        await taskProgress.save();
+      }
+
+      // Start the task
+      await taskProgress.startTask();
+      await taskProgress.populate('taskId', 'title description points');
+
+      res.json({
+        success: true,
+        message: 'Task started successfully',
+        data: {
+          progressId: taskProgress._id,
+          taskId: taskProgress.taskId._id,
+          title: taskProgress.taskId.title,
+          status: taskProgress.status,
+          progress: taskProgress.progress,
+          startedAt: taskProgress.startedAt,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route PATCH /api/v1/tasks/:id/progress
+ * @desc Update task progress (students only)
+ * @access Private (Student)
+ */
+router.patch(
+  '/:id/progress',
+  protect,
+  authorizeRoles('student'),
+  [
+    body('progress')
+      .isInt({ min: 0, max: 100 })
+      .withMessage('Progress must be a number between 0 and 100'),
+    body('reflection')
+      .optional()
+      .isLength({ max: 500 })
+      .withMessage('Reflection cannot exceed 500 characters'),
+  ],
+  async (req, res, next) => {
+    try {
+      // Check for validation errors
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Validation failed',
+          errors: errors.array(),
+        });
+      }
+
+      const { progress, reflection } = req.body;
+
+      const taskProgress = await TaskProgress.findOne({
+        taskId: req.params.id,
+        studentId: req.user._id,
+      }).populate('taskId', 'title description points');
+
+      if (!taskProgress) {
+        return res.status(404).json({
+          success: false,
+          message: 'Task progress not found. Please start the task first.',
+        });
+      }
+
+      if (taskProgress.status === 'completed') {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot update progress on completed task',
+        });
+      }
+
+      if (taskProgress.status === 'accepted') {
+        return res.status(400).json({
+          success: false,
+          message: 'Please start the task before updating progress',
+        });
+      }
+
+      // Update progress
+      await taskProgress.updateProgress(progress, reflection);
+
+      res.json({
+        success: true,
+        message: 'Progress updated successfully',
+        data: {
+          progressId: taskProgress._id,
+          taskId: taskProgress.taskId._id,
+          title: taskProgress.taskId.title,
+          status: taskProgress.status,
+          progress: taskProgress.progress,
+          reflections: taskProgress.reflections,
+          startedAt: taskProgress.startedAt,
+        },
+      });
+    } catch (error) {
+      if (error.message.includes('Progress cannot go backwards')) {
+        return res.status(400).json({
+          success: false,
+          message: error.message,
+        });
+      }
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route POST /api/v1/tasks/:id/proof
+ * @desc Submit proof files for task completion (students only)
+ * @access Private (Student)
+ */
+router.post(
+  '/:id/proof',
+  protect,
+  authorizeRoles('student'),
+  proofUpload.array('proofs', 5), // Max 5 files
+  [
+    body('reflection')
+      .optional()
+      .isLength({ max: 500 })
+      .withMessage('Final reflection cannot exceed 500 characters'),
+  ],
+  async (req, res, next) => {
+    try {
+      // Check for validation errors
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Validation failed',
+          errors: errors.array(),
+        });
+      }
+
+      if (!req.files || req.files.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'At least one proof file is required',
+        });
+      }
+
+      const { reflection } = req.body;
+
+      const taskProgress = await TaskProgress.findOne({
+        taskId: req.params.id,
+        studentId: req.user._id,
+      }).populate('taskId', 'title description points');
+
+      if (!taskProgress) {
+        return res.status(404).json({
+          success: false,
+          message: 'Task progress not found. Please start the task first.',
+        });
+      }
+
+      if (taskProgress.status === 'approved') {
+        return res.status(400).json({
+          success: false,
+          message: 'Task is already approved',
+        });
+      }
+
+      if (taskProgress.status === 'accepted') {
+        return res.status(400).json({
+          success: false,
+          message: 'Please start the task before submitting proof',
+        });
+      }
+
+      // Add final reflection if provided
+      if (reflection) {
+        taskProgress.reflections.push({
+          content: reflection,
+          progress: 100,
+        });
+      }
+
+      // Submit for review (either new submission or resubmission)
+      if (taskProgress.status === 'rejected') {
+        await taskProgress.resubmitForReview(req.files);
+      } else {
+        await taskProgress.submitForReview(req.files);
+      }
+
+      res.json({
+        success: true,
+        message: 'Proof submitted successfully! Your task is now under review.',
+        data: {
+          progressId: taskProgress._id,
+          taskId: taskProgress.taskId._id,
+          title: taskProgress.taskId.title,
+          status: taskProgress.status,
+          progress: taskProgress.progress,
+          proofUploads: taskProgress.proofUploads,
+          submittedForReviewAt: taskProgress.submittedForReviewAt,
+          reflections: taskProgress.reflections,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route PATCH /api/v1/tasks/:id/review
+ * @desc Review and approve/reject a task submission (teachers only)
+ * @access Private (Teacher/Admin)
+ */
+router.patch(
+  '/:id/review',
+  protect,
+  authorizeRoles('teacher', 'admin'),
+  [
+    body('action')
+      .isIn(['approve', 'reject'])
+      .withMessage('Action must be either approve or reject'),
+    body('feedback')
+      .optional()
+      .isLength({ max: 1000 })
+      .withMessage('Feedback cannot exceed 1000 characters'),
+    body('isOutstanding')
+      .optional()
+      .isBoolean()
+      .withMessage('isOutstanding must be a boolean'),
+  ],
+  async (req, res, next) => {
+    try {
+      // Check for validation errors
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Validation failed',
+          errors: errors.array(),
+        });
+      }
+
+      const { action, feedback, isOutstanding } = req.body;
+
+      const taskProgress = await TaskProgress.findOne({
+        taskId: req.params.id,
+        studentId: req.body.studentId, // Student ID should be provided in request body
+      })
+        .populate('taskId', 'title description points assignedBy')
+        .populate('studentId', 'name email');
+
+      if (!taskProgress) {
+        return res.status(404).json({
+          success: false,
+          message: 'Task submission not found',
+        });
+      }
+
+      if (taskProgress.status !== 'ready-for-review') {
+        return res.status(400).json({
+          success: false,
+          message: 'Task is not ready for review',
+        });
+      }
+
+      // Check if teacher owns this task (or is admin)
+      if (
+        taskProgress.taskId.assignedBy.toString() !== req.user._id.toString() &&
+        req.user.role !== 'admin'
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: 'You can only review submissions for tasks you created',
+        });
+      }
+
+      if (action === 'approve') {
+        const basePoints = taskProgress.taskId.points;
+        const baseXP = Math.floor(basePoints * 0.5); // XP is 50% of points
+
+        await taskProgress.approveTask(
+          req.user._id,
+          feedback || '',
+          isOutstanding || false,
+          basePoints,
+          baseXP
+        );
+
+        // Update user's XP and level
+        const user = await User.findById(taskProgress.studentId._id);
+        const levelResult = user.addXP(taskProgress.xpAwarded);
+        const streakResult = user.updateStreak();
+        await user.save();
+
+        // Create EcoPoint transaction
+        await EcoPointTransaction.create({
+          userId: taskProgress.studentId._id,
+          points: taskProgress.pointsAwarded,
+          source: 'task_approval',
+          meta: {
+            description: `Task approved: ${taskProgress.taskId.title}${taskProgress.isOutstanding ? ' (Outstanding!)' : ''}`,
+            taskId: taskProgress.taskId._id,
+            progressId: taskProgress._id,
+            bonusPoints: taskProgress.bonusPoints,
+            completionTimeHours: taskProgress.completionTimeHours,
+            isOutstanding: taskProgress.isOutstanding,
+            reviewedBy: req.user._id,
+          },
+        });
+
+        res.json({
+          success: true,
+          message: `Task approved successfully!${isOutstanding ? ' Marked as outstanding.' : ''}`,
+          data: {
+            progressId: taskProgress._id,
+            taskId: taskProgress.taskId._id,
+            studentName: taskProgress.studentId.name,
+            title: taskProgress.taskId.title,
+            status: taskProgress.status,
+            pointsAwarded: taskProgress.pointsAwarded,
+            xpAwarded: taskProgress.xpAwarded,
+            bonusPoints: taskProgress.bonusPoints,
+            isOutstanding: taskProgress.isOutstanding,
+            levelResult,
+            streakResult,
+          },
+        });
+      } else {
+        // Reject
+        await taskProgress.rejectTask(req.user._id, feedback);
+
+        res.json({
+          success: true,
+          message: 'Task rejected. Student can resubmit with improvements.',
+          data: {
+            progressId: taskProgress._id,
+            taskId: taskProgress.taskId._id,
+            studentName: taskProgress.studentId.name,
+            title: taskProgress.taskId.title,
+            status: taskProgress.status,
+            teacherFeedback: taskProgress.teacherFeedback,
+          },
+        });
+      }
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route GET /api/v1/tasks/:id/progress
+ * @desc Get progress records for a specific task (teachers only)
+ * @access Private (Teacher/Admin)
+ */
+router.get(
+  '/:id/progress',
+  protect,
+  authorizeRoles('teacher', 'admin'),
+  async (req, res, next) => {
+    try {
+      const task = await Task.findById(req.params.id);
+
+      if (!task) {
+        return res.status(404).json({
+          success: false,
+          message: 'Task not found',
+        });
+      }
+
+      // Check if the user is the one who created the task (or admin)
+      if (
+        task.assignedBy.toString() !== req.user._id.toString() &&
+        req.user.role !== 'admin'
+      ) {
+        return res.status(403).json({
+          success: false,
+          message:
+            'Access denied. You can only view progress for tasks you created.',
+        });
+      }
+
+      const { status } = req.query;
+      const progressRecords = await TaskProgress.findByTask(
+        req.params.id,
+        status
+      );
+
+      // Group by status for easy overview
+      const progressSummary = {
+        accepted: progressRecords.filter(p => p.status === 'accepted').length,
+        inProgress: progressRecords.filter(p => p.status === 'in-progress')
+          .length,
+        completed: progressRecords.filter(p => p.status === 'completed').length,
+        total: progressRecords.length,
+      };
+
+      res.json({
+        success: true,
+        data: {
+          task: {
+            _id: task._id,
+            title: task.title,
+            description: task.description,
+            points: task.points,
+          },
+          progressRecords,
+          summary: progressSummary,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route GET /api/v1/tasks/proof/:filename
+ * @desc Serve proof file (teachers can view proofs for their tasks, students their own)
+ * @access Private (Teacher/Admin/Student)
+ */
+router.get('/proof/:filename', protect, async (req, res, next) => {
+  try {
+    const { filename } = req.params;
+    const { PROOF_UPLOAD_DIR } = require('../middleware/upload');
+    const path = require('path');
+    const fs = require('fs');
+
+    const filePath = path.join(PROOF_UPLOAD_DIR, filename);
+
+    // Check if file exists
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({
+        success: false,
+        message: 'File not found',
+      });
+    }
+
+    // Find the task progress that contains this file
+    const taskProgress = await TaskProgress.findOne({
+      'proofUploads.filename': filename,
+    })
+      .populate('taskId', 'assignedBy')
+      .populate('studentId', '_id');
+
+    if (!taskProgress) {
+      return res.status(404).json({
+        success: false,
+        message: 'File not found in any submission',
+      });
+    }
+
+    // Check permissions
+    const isStudent = req.user.role === 'student';
+    const isTeacher = req.user.role === 'teacher' || req.user.role === 'admin';
+    const isOwner =
+      taskProgress.studentId._id.toString() === req.user._id.toString();
+    const isTaskCreator =
+      taskProgress.taskId.assignedBy.toString() === req.user._id.toString();
+
+    if (
+      !(
+        (isStudent && isOwner) ||
+        (isTeacher && (isTaskCreator || req.user.role === 'admin'))
+      )
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied',
+      });
+    }
+
+    // Serve the file
+    res.sendFile(filePath);
+  } catch (error) {
+    next(error);
+  }
+});
+
 module.exports = router;
-
-

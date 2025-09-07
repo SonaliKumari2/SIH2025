@@ -37,6 +37,18 @@ const taskSchema = new mongoose.Schema(
       },
       default: 'active',
     },
+    acceptedBy: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
+    declinedBy: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
   },
   {
     timestamps: true,
@@ -53,6 +65,8 @@ const taskSchema = new mongoose.Schema(
 taskSchema.index({ assignedBy: 1, createdAt: -1 });
 taskSchema.index({ status: 1, createdAt: -1 });
 taskSchema.index({ assignedBy: 1, status: 1 });
+taskSchema.index({ acceptedBy: 1 });
+taskSchema.index({ declinedBy: 1 });
 
 // Static method to find active tasks
 taskSchema.statics.findActiveTasks = function () {
@@ -78,6 +92,42 @@ taskSchema.methods.markCompleted = function () {
 taskSchema.methods.toggleStatus = function () {
   this.status = this.status === 'active' ? 'inactive' : 'active';
   return this.save();
+};
+
+// Instance method to accept task by a student
+taskSchema.methods.acceptTask = function (studentId) {
+  // Remove from declined if present
+  this.declinedBy = this.declinedBy.filter(id => !id.equals(studentId));
+
+  // Add to accepted if not already present
+  if (!this.acceptedBy.some(id => id.equals(studentId))) {
+    this.acceptedBy.push(studentId);
+  }
+
+  return this.save();
+};
+
+// Instance method to decline task by a student
+taskSchema.methods.declineTask = function (studentId) {
+  // Remove from accepted if present
+  this.acceptedBy = this.acceptedBy.filter(id => !id.equals(studentId));
+
+  // Add to declined if not already present
+  if (!this.declinedBy.some(id => id.equals(studentId))) {
+    this.declinedBy.push(studentId);
+  }
+
+  return this.save();
+};
+
+// Instance method to check if a student has accepted the task
+taskSchema.methods.isAcceptedBy = function (studentId) {
+  return this.acceptedBy.some(id => id.equals(studentId));
+};
+
+// Instance method to check if a student has declined the task
+taskSchema.methods.isDeclinedBy = function (studentId) {
+  return this.declinedBy.some(id => id.equals(studentId));
 };
 
 const Task = mongoose.model('Task', taskSchema);

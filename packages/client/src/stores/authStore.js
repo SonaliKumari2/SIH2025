@@ -33,14 +33,10 @@ const useAuthStore = create(
         set({ isLoading: true, error: null });
 
         try {
-          console.log('Attempting login...');
           const response = await apiClient.post('/auth/login', {
             email,
             password,
           });
-
-          console.log('Login response:', response.data);
-          console.log('Cookies after login:', document.cookie);
 
           const { user } = response.data;
           set({
@@ -128,9 +124,7 @@ const useAuthStore = create(
         set({ isLoading: true });
 
         try {
-          console.log('Checking authentication...');
           const response = await apiClient.get('/auth/me');
-          console.log('Auth check response:', response.data);
           const { user } = response.data;
 
           set({
@@ -142,11 +136,6 @@ const useAuthStore = create(
 
           return { success: true, user };
         } catch (error) {
-          console.log(
-            'Auth check failed:',
-            error.response?.status,
-            error.response?.data
-          );
           set({
             user: null,
             isAuthenticated: false,

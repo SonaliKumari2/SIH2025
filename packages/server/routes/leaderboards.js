@@ -4,6 +4,7 @@ const { protect, authorize } = require('../middleware/auth');
 const { EcoPointTransaction } = require('../models/EcoPointTransaction');
 const User = require('../models/User');
 const School = require('../models/School');
+const { TaskProgress } = require('../models/TaskProgress');
 const { z } = require('zod');
 
 const router = express.Router();
@@ -547,6 +548,186 @@ router.get('/schools', protect, async (req, res, next) => {
         errors: error.errors,
       });
     }
+    next(error);
+  }
+});
+
+// GET /api/v1/leaderboards/xp - XP/Level leaderboard
+router.get('/xp', protect, async (req, res, next) => {
+  try {
+    const { scope = 'global', limit = 50 } = req.query;
+    const schoolId = scope === 'school' ? req.user.schoolId : null;
+
+    const cacheKey = `leaderboard:xp:${scope}:${schoolId || 'global'}:${limit}`;
+    let results = cache.get(cacheKey);
+
+    if (!results) {
+      results = await User.getXPLeaderboard(parseInt(limit));
+
+      // Filter by school if needed
+      if (schoolId) {
+        results = results.filter(
+          user =>
+            user.schoolId && user.schoolId.toString() === schoolId.toString()
+        );
+      }
+
+      // Add ranks
+      results = addRanksToResults(
+        results.map(user => ({
+          ...user.toObject(),
+          totalPoints: user.xp, // Use XP as "points" for ranking
+        }))
+      );
+
+      cache.set(cacheKey, results);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        leaderboard: results,
+        metadata: {
+          type: 'xp',
+          scope,
+          total: results.length,
+          generatedAt: new Date().toISOString(),
+        },
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/v1/leaderboards/streaks - Streak leaderboard
+router.get('/streaks', protect, async (req, res, next) => {
+  try {
+    const { scope = 'global', limit = 50 } = req.query;
+    const schoolId = scope === 'school' ? req.user.schoolId : null;
+
+    const cacheKey = `leaderboard:streaks:${scope}:${schoolId || 'global'}:${limit}`;
+    let results = cache.get(cacheKey);
+
+    if (!results) {
+      results = await User.getStreakLeaderboard(parseInt(limit));
+
+      // Filter by school if needed
+      if (schoolId) {
+        results = results.filter(
+          user =>
+            user.schoolId && user.schoolId.toString() === schoolId.toString()
+        );
+      }
+
+      // Add ranks based on current streak
+      results = addRanksToResults(
+        results.map(user => ({
+          ...user.toObject(),
+          totalPoints: user.currentStreak, // Use streak as "points" for ranking
+        }))
+      );
+
+      cache.set(cacheKey, results);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        leaderboard: results,
+        metadata: {
+          type: 'streaks',
+          scope,
+          total: results.length,
+          generatedAt: new Date().toISOString(),
+        },
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/v1/leaderboards/activity - Weekly activity leaderboard
+router.get('/activity', protect, async (req, res, next) => {
+  try {
+    const { limit = 50 } = req.query;
+
+    const cacheKey = `leaderboard:activity:weekly:${limit}`;
+    let results = cache.get(cacheKey);
+
+    if (!results) {
+      results = await TaskProgress.getWeeklyActivity();
+
+      // Limit results
+      results = results.slice(0, parseInt(limit));
+
+      // Add ranks based on activity score
+      results = addRanksToResults(
+        results.map(activity => ({
+          ...activity,
+          totalPoints: activity.activityScore,
+        }))
+      );
+
+      cache.set(cacheKey, results);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        leaderboard: results,
+        metadata: {
+          type: 'activity',
+          window: 'weekly',
+          total: results.length,
+          generatedAt: new Date().toISOString(),
+        },
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/v1/leaderboards/approved - Approved submissions leaderboard
+router.get('/approved', protect, async (req, res, next) => {
+  try {
+    const { timeframe = 'all-time', limit = 50 } = req.query;
+
+    const cacheKey = `leaderboard:approved:${timeframe}:${limit}`;
+    let results = cache.get(cacheKey);
+
+    if (!results) {
+      results = await TaskProgress.getApprovedSubmissionsLeaderboard(
+        parseInt(limit),
+        timeframe
+      );
+
+      // Add ranks based on approved count
+      results = addRanksToResults(
+        results.map(activity => ({
+          ...activity,
+          totalPoints: activity.approvedCount,
+        }))
+      );
+
+      cache.set(cacheKey, results);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        leaderboard: results,
+        metadata: {
+          type: 'approved-submissions',
+          timeframe,
+          total: results.length,
+          generatedAt: new Date().toISOString(),
+        },
+      },
+    });
+  } catch (error) {
     next(error);
   }
 });

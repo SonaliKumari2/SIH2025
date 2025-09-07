@@ -17,6 +17,7 @@ import TeacherReviewQueue from './pages/TeacherReviewQueue';
 import Leaderboards from './pages/Leaderboards';
 import StudentDashboard from './pages/StudentDashboard';
 import TeacherDashboard from './pages/TeacherDashboard';
+import AdminPanel from './pages/AdminPanel';
 
 function App() {
   return (
@@ -45,6 +46,22 @@ function App() {
           element={
             <ProtectedRoute>
               <SchoolJoin />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/school/join"
+          element={
+            <ProtectedRoute>
+              <SchoolJoin />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/tasks"
+          element={
+            <ProtectedRoute>
+              <MyProgress />
             </ProtectedRoute>
           }
         />
@@ -101,6 +118,14 @@ function App() {
           element={
             <ProtectedRoute allowedRoles={['teacher', 'admin']}>
               <TeacherDashboard />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <ProtectedRoute requiredRole="admin">
+              <AdminPanel />
             </ProtectedRoute>
           }
         />
