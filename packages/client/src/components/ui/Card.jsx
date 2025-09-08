@@ -8,7 +8,7 @@ const Card = ({
   hover = false,
   ...props
 }) => {
-  const baseClasses = 'bg-white rounded-lg border border-neutral-200';
+  const baseClasses = 'bg-custom-bg-card rounded-lg border border-neutral-200';
 
   const paddingClasses = {
     none: '',

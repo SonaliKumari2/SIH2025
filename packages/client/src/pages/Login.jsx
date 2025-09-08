@@ -19,8 +19,14 @@ const Login = () => {
   // Redirect if already authenticated
   useEffect(() => {
     if (isAuthenticated) {
-      const from = location.state?.from?.pathname || '/';
-      navigate(from, { replace: true });
+      const from = location.state?.from?.pathname;
+      // If there's a specific page they were trying to access, go there
+      // Otherwise, redirect to dashboard which will auto-redirect to correct dashboard
+      if (from && from !== '/' && from !== '/login' && from !== '/register') {
+        navigate(from, { replace: true });
+      } else {
+        navigate('/dashboard', { replace: true });
+      }
     }
   }, [isAuthenticated, navigate, location]);
 
@@ -67,8 +73,14 @@ const Login = () => {
     const result = await login(formData.email, formData.password);
 
     if (result.success) {
-      const from = location.state?.from?.pathname || '/';
-      navigate(from, { replace: true });
+      const from = location.state?.from?.pathname;
+      // If there's a specific page they were trying to access, go there
+      // Otherwise, redirect to dashboard which will auto-redirect to correct dashboard
+      if (from && from !== '/' && from !== '/login' && from !== '/register') {
+        navigate(from, { replace: true });
+      } else {
+        navigate('/dashboard', { replace: true });
+      }
     }
   };
 

@@ -1,98 +1,157 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { gamificationApi } from '../services/api';
-import Card from '../components/ui/Card';
-import Button from '../components/ui/Button';
-
-const CATEGORIES = [
-  { value: 'all', label: 'All Categories', icon: '🌍' },
-  { value: 'waste', label: 'Waste Management', icon: '♻️' },
-  { value: 'water', label: 'Water Conservation', icon: '💧' },
-  { value: 'energy', label: 'Energy Saving', icon: '⚡' },
-  { value: 'biodiversity', label: 'Biodiversity', icon: '🌿' },
-];
+import useAuthStore from '../stores/authStore';
+import useChallengeStore from '../stores/challengeStore';
+import ChallengeTabs from '../components/challenges/ChallengeTabs';
+import ChallengeCard from '../components/challenges/ChallengeCard';
+import ProofSubmissionModal from '../components/challenges/ProofSubmissionModal';
+import ProgressUpdateModal from '../components/challenges/ProgressUpdateModal';
+import { useToast } from '../components/ui/Toast';
 
 const Challenges = () => {
-  const [challenges, setChallenges] = useState([]);
-  const [filteredChallenges, setFilteredChallenges] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [selectedCategory, setSelectedCategory] = useState('all');
-  const [searchTerm, setSearchTerm] = useState('');
+  const { user } = useAuthStore();
+  const {
+    challenges,
+    loading,
+    error,
+    fetchChallenges,
+    startChallenge,
+    submitProof,
+    updateProgress,
+    getChallengeCounts,
+  } = useChallengeStore();
+
+  const toast = useToast();
+
+  const [activeTab, setActiveTab] = useState('available');
+  const [proofModalOpen, setProofModalOpen] = useState(false);
+  const [progressModalOpen, setProgressModalOpen] = useState(false);
+  const [selectedChallenge, setSelectedChallenge] = useState(null);
 
   useEffect(() => {
     fetchChallenges();
-  }, []);
+  }, [fetchChallenges]);
 
-  useEffect(() => {
-    filterChallenges();
-  }, [challenges, selectedCategory, searchTerm]);
+  const handleStartChallenge = async challengeId => {
+    const result = await startChallenge(challengeId);
 
-  const fetchChallenges = async () => {
-    try {
-      setLoading(true);
-      const response = await gamificationApi.getAvailableChallenges();
-      setChallenges(response.data.challenges || []);
-    } catch (err) {
-      setError('Failed to fetch challenges');
-      console.error('Error fetching challenges:', err);
-    } finally {
-      setLoading(false);
+    if (result.success) {
+      toast.success('Challenge started successfully!', {
+        title: 'Challenge Started! 🚀',
+      });
+      // Switch to in-progress tab to show the started challenge
+      setActiveTab('inProgress');
+    } else {
+      toast.error(result.error || 'Failed to start challenge');
     }
   };
 
-  const filterChallenges = () => {
-    let filtered = challenges;
+  const handleSubmitProof = challenge => {
+    setSelectedChallenge(challenge);
+    setProofModalOpen(true);
+  };
 
-    // Filter by category
-    if (selectedCategory !== 'all') {
-      filtered = filtered.filter(
-        challenge => challenge.templateId?.category === selectedCategory
+  const handleUpdateProgress = challenge => {
+    setSelectedChallenge(challenge);
+    setProgressModalOpen(true);
+  };
+
+  const handleProofSubmission = async (challengeId, files, reflection) => {
+    const result = await submitProof(challengeId, files, reflection);
+
+    if (result.success) {
+      toast.success(
+        'Proof submitted successfully! Your teacher will review it soon.',
+        {
+          title: 'Submission Complete! 📤',
+        }
       );
+      setActiveTab('submitted');
+    } else {
+      toast.error(result.error || 'Failed to submit proof');
     }
 
-    // Filter by search term
-    if (searchTerm) {
-      filtered = filtered.filter(
-        challenge =>
-          challenge.templateId?.title
-            ?.toLowerCase()
-            .includes(searchTerm.toLowerCase()) ||
-          challenge.templateId?.description
-            ?.toLowerCase()
-            .includes(searchTerm.toLowerCase())
-      );
+    return result;
+  };
+
+  const handleProgressUpdate = async (challengeId, progress, reflection) => {
+    const result = await updateProgress(challengeId, progress, reflection);
+
+    if (result.success) {
+      toast.success(`Progress updated to ${progress}%!`, {
+        title: 'Progress Updated! 📈',
+      });
+
+      // If progress is 100%, suggest submitting proof
+      if (progress >= 100) {
+        setTimeout(() => {
+          toast.info('You can now submit proof for teacher review!', {
+            title: 'Ready for Submission! 🎉',
+          });
+        }, 1000);
+      }
+    } else {
+      toast.error(result.error || 'Failed to update progress');
     }
 
-    setFilteredChallenges(filtered);
+    return result;
   };
 
-  const getCategoryIcon = category => {
-    const cat = CATEGORIES.find(c => c.value === category);
-    return cat ? cat.icon : '🌍';
+  const getCurrentChallenges = () => {
+    return challenges[activeTab] || [];
   };
 
-  const formatDate = date => {
-    return new Date(date).toLocaleDateString('en-IN', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-  };
+  const counts = getChallengeCounts();
 
-  const isExpiringSoon = endDate => {
-    const end = new Date(endDate);
-    const now = new Date();
-    const diffDays = (end - now) / (1000 * 60 * 60 * 24);
-    return diffDays <= 3 && diffDays > 0;
+  const getEmptyStateContent = () => {
+    switch (activeTab) {
+      case 'available':
+        return {
+          icon: '🌱',
+          title: 'No challenges available right now',
+          description:
+            'Check back later for new environmental challenges from your teachers!',
+        };
+      case 'inProgress':
+        return {
+          icon: '🚀',
+          title: 'No challenges in progress',
+          description:
+            'Start a challenge from the Available tab to begin your environmental journey!',
+        };
+      case 'submitted':
+        return {
+          icon: '⏳',
+          title: "You haven't submitted any tasks yet",
+          description:
+            'Complete challenges and submit proof to show your environmental impact!',
+        };
+      case 'completed':
+        return {
+          icon: '🏆',
+          title: 'No completed challenges yet',
+          description:
+            'Keep working on your challenges to earn points and make a difference!',
+        };
+      default:
+        return {
+          icon: '📋',
+          title: 'No challenges found',
+          description: 'Check back later for new challenges!',
+        };
+    }
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+      <div className="min-h-screen bg-gradient-to-br from-green-50 to-blue-50 flex items-center justify-center">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-600 mx-auto"></div>
-          <p className="mt-4 text-gray-600">Loading challenges...</p>
+          <div className="animate-spin rounded-full h-16 w-16 border-4 border-green-500 border-t-transparent mx-auto mb-6"></div>
+          <p className="text-xl text-gray-700 font-medium">
+            Loading your environmental challenges...
+          </p>
+          <p className="text-sm text-gray-500 mt-2">
+            Preparing your journey to make a difference! 🌱
+          </p>
         </div>
       </div>
     );
@@ -100,167 +159,107 @@ const Challenges = () => {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="text-center">
-          <div className="text-red-600 text-6xl mb-4">⚠️</div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">
-            Error Loading Challenges
+      <div className="min-h-screen bg-gradient-to-br from-red-50 to-orange-50 flex items-center justify-center">
+        <div className="text-center max-w-md mx-auto p-8">
+          <div className="text-red-500 text-6xl mb-6">⚠️</div>
+          <h2 className="text-2xl font-bold text-gray-900 mb-4">
+            Oops! Something went wrong
           </h2>
-          <p className="text-gray-600 mb-4">{error}</p>
-          <Button onClick={fetchChallenges}>Try Again</Button>
+          <p className="text-gray-600 mb-6">{error}</p>
+          <button
+            onClick={fetchChallenges}
+            className="bg-red-500 hover:bg-red-600 text-white font-semibold py-3 px-6 rounded-lg transition-colors"
+          >
+            Try Again
+          </button>
         </div>
       </div>
     );
   }
 
+  const currentChallenges = getCurrentChallenges();
+  const emptyState = getEmptyStateContent();
+
   return (
-    <div className="min-h-screen bg-gray-50 py-8">
+    <div className="min-h-screen bg-gradient-to-br from-green-50 to-blue-50 py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
-        <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold text-gray-900 mb-4">
-            🎯 Environmental Challenges
+        <div className="text-center mb-12">
+          <h1 className="text-5xl font-bold bg-gradient-to-r from-green-600 to-blue-600 bg-clip-text text-transparent mb-4">
+            🌍 Environmental Challenges
           </h1>
-          <p className="text-xl text-gray-600 max-w-3xl mx-auto">
-            Take on eco-friendly challenges, earn points, and make a positive
-            impact on our environment!
+          <p className="text-xl text-gray-700 max-w-3xl mx-auto leading-relaxed">
+            Join the movement for environmental change! Complete challenges,
+            earn points, and make a real impact on our planet. Every action
+            counts! 🌱
           </p>
         </div>
 
-        {/* Filters */}
-        <div className="bg-white rounded-lg shadow-sm p-6 mb-8">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            {/* Search */}
-            <div className="flex-1 max-w-md">
-              <label htmlFor="search" className="sr-only">
-                Search challenges
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <span className="text-gray-400">🔍</span>
-                </div>
-                <input
-                  type="text"
-                  id="search"
-                  className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-md leading-5 bg-white placeholder-gray-500 focus:outline-none focus:placeholder-gray-400 focus:ring-1 focus:ring-green-500 focus:border-green-500"
-                  placeholder="Search challenges..."
-                  value={searchTerm}
-                  onChange={e => setSearchTerm(e.target.value)}
-                />
-              </div>
-            </div>
-
-            {/* Category Filter */}
-            <div className="flex flex-wrap gap-2">
-              {CATEGORIES.map(category => (
-                <button
-                  key={category.value}
-                  onClick={() => setSelectedCategory(category.value)}
-                  className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${
-                    selectedCategory === category.value
-                      ? 'bg-green-600 text-white'
-                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                  }`}
-                >
-                  {category.icon} {category.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Results Info */}
-        <div className="mb-6">
-          <p className="text-gray-600">
-            Showing {filteredChallenges.length} of {challenges.length}{' '}
-            challenges
-          </p>
-        </div>
+        {/* Challenge Tabs */}
+        <ChallengeTabs
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          counts={counts}
+        />
 
         {/* Challenges Grid */}
-        {filteredChallenges.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="text-6xl mb-4">🎯</div>
-            <h3 className="text-xl font-semibold text-gray-900 mb-2">
-              No challenges found
+        {currentChallenges.length === 0 ? (
+          <div className="text-center py-16">
+            <div className="text-8xl mb-6">{emptyState.icon}</div>
+            <h3 className="text-2xl font-semibold text-gray-900 mb-4">
+              {emptyState.title}
             </h3>
-            <p className="text-gray-600">
-              {searchTerm || selectedCategory !== 'all'
-                ? 'Try adjusting your filters to see more challenges.'
-                : 'Check back later for new challenges!'}
+            <p className="text-gray-600 text-lg max-w-md mx-auto leading-relaxed">
+              {emptyState.description}
             </p>
+            {activeTab !== 'available' && (
+              <button
+                onClick={() => setActiveTab('available')}
+                className="mt-6 bg-green-500 hover:bg-green-600 text-white font-semibold py-3 px-6 rounded-lg transition-colors"
+              >
+                Browse Available Challenges
+              </button>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredChallenges.map(challenge => {
-              const template = challenge.templateId;
-              const expiringSoon = isExpiringSoon(challenge.endAt);
+          <>
+            {/* Results count */}
+            <div className="mb-6">
+              <p className="text-gray-600 text-sm">
+                Showing {currentChallenges.length} challenge
+                {currentChallenges.length !== 1 ? 's' : ''}
+              </p>
+            </div>
 
-              return (
-                <Card
+            {/* Challenges Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+              {currentChallenges.map(challenge => (
+                <ChallengeCard
                   key={challenge._id}
-                  className="hover:shadow-lg transition-shadow"
-                >
-                  <div className="p-6">
-                    {/* Header */}
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="flex items-center space-x-2">
-                        <span className="text-2xl">
-                          {getCategoryIcon(template?.category)}
-                        </span>
-                        <span className="px-2 py-1 bg-green-100 text-green-800 text-xs font-medium rounded-full">
-                          {template?.category}
-                        </span>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-lg font-bold text-green-600">
-                          {template?.points} pts
-                        </div>
-                        {template?.requiresProof && (
-                          <div className="text-xs text-gray-500">
-                            📸 Proof required
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Content */}
-                    <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                      {template?.title}
-                    </h3>
-                    <p className="text-gray-600 text-sm mb-4 line-clamp-3">
-                      {template?.description}
-                    </p>
-
-                    {/* Timeline */}
-                    <div className="flex items-center justify-between text-xs text-gray-500 mb-4">
-                      <span>Ends: {formatDate(challenge.endAt)}</span>
-                      {expiringSoon && (
-                        <span className="text-orange-600 font-medium">
-                          ⏰ Expires soon!
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Submission Info */}
-                    <div className="text-xs text-gray-500 mb-4">
-                      Max submissions:{' '}
-                      {challenge.maxSubmissionsPerUser || 'Unlimited'}
-                    </div>
-
-                    {/* Action */}
-                    <Link
-                      to={`/challenges/${challenge._id}`}
-                      className="block w-full"
-                    >
-                      <Button className="w-full">Take Challenge</Button>
-                    </Link>
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
+                  challenge={challenge}
+                  onStartChallenge={handleStartChallenge}
+                  onSubmitProof={handleSubmitProof}
+                  onUpdateProgress={handleUpdateProgress}
+                />
+              ))}
+            </div>
+          </>
         )}
+
+        {/* Modals */}
+        <ProofSubmissionModal
+          isOpen={proofModalOpen}
+          onClose={() => setProofModalOpen(false)}
+          challenge={selectedChallenge}
+          onSubmit={handleProofSubmission}
+        />
+
+        <ProgressUpdateModal
+          isOpen={progressModalOpen}
+          onClose={() => setProgressModalOpen(false)}
+          challenge={selectedChallenge}
+          onSubmit={handleProgressUpdate}
+        />
       </div>
     </div>
   );

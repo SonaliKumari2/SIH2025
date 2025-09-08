@@ -28,6 +28,10 @@ export default {
           800: '#262626',
           900: '#171717',
         },
+        custom: {
+          'bg-main': '#eefdf8',
+          'bg-card': '#fcfffe',
+        },
       },
     },
   },

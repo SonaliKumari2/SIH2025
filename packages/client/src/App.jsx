@@ -1,6 +1,9 @@
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import Layout from './components/Layout';
+import MainLayout from './components/MainLayout';
 import ProtectedRoute from './components/ProtectedRoute';
+import { ToastContainer } from './components/ui/Toast';
+import useAuthStore from './stores/authStore';
 import Home from './pages/Home';
 import About from './pages/About';
 import Features from './pages/Features';
@@ -10,6 +13,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import Profile from './pages/Profile';
 import SchoolJoin from './pages/SchoolJoin';
+import Learn from './pages/Learn';
 import Challenges from './pages/Challenges';
 import ChallengeDetail from './pages/ChallengeDetail';
 import MyProgress from './pages/MyProgress';
@@ -19,25 +23,100 @@ import StudentDashboard from './pages/StudentDashboard';
 import TeacherDashboard from './pages/TeacherDashboard';
 import AdminPanel from './pages/AdminPanel';
 
+// Dashboard redirect component
+const DashboardRedirect = () => {
+  const { user } = useAuthStore();
+
+  if (user?.role === 'student') {
+    return <Navigate to="/dashboard/student" replace />;
+  } else if (user?.role === 'teacher' || user?.role === 'admin') {
+    return <Navigate to="/dashboard/teacher" replace />;
+  } else {
+    return <Navigate to="/" replace />;
+  }
+};
+
 function App() {
   return (
-    <Layout>
+    <>
+      <ToastContainer />
       <Routes>
-        {/* Public routes */}
-        <Route path="/" element={<Home />} />
-        <Route path="/about" element={<About />} />
-        <Route path="/features" element={<Features />} />
-        <Route path="/impact" element={<Impact />} />
-        <Route path="/contact" element={<Contact />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
+        {/* Public routes with traditional navbar */}
+        <Route
+          path="/"
+          element={
+            <Layout>
+              <Home />
+            </Layout>
+          }
+        />
+        <Route
+          path="/about"
+          element={
+            <Layout>
+              <About />
+            </Layout>
+          }
+        />
+        <Route
+          path="/features"
+          element={
+            <Layout>
+              <Features />
+            </Layout>
+          }
+        />
+        <Route
+          path="/impact"
+          element={
+            <Layout>
+              <Impact />
+            </Layout>
+          }
+        />
+        <Route
+          path="/contact"
+          element={
+            <Layout>
+              <Contact />
+            </Layout>
+          }
+        />
+        <Route
+          path="/login"
+          element={
+            <Layout>
+              <Login />
+            </Layout>
+          }
+        />
+        <Route
+          path="/register"
+          element={
+            <Layout>
+              <Register />
+            </Layout>
+          }
+        />
 
-        {/* Protected routes */}
+        {/* Protected routes with sidebar layout */}
+        <Route
+          path="/learn"
+          element={
+            <ProtectedRoute>
+              <MainLayout>
+                <Learn />
+              </MainLayout>
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="/profile"
           element={
             <ProtectedRoute>
-              <Profile />
+              <MainLayout>
+                <Profile />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
@@ -45,7 +124,9 @@ function App() {
           path="/school-join"
           element={
             <ProtectedRoute>
-              <SchoolJoin />
+              <MainLayout>
+                <SchoolJoin />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
@@ -53,7 +134,9 @@ function App() {
           path="/school/join"
           element={
             <ProtectedRoute>
-              <SchoolJoin />
+              <MainLayout>
+                <SchoolJoin />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
@@ -61,7 +144,9 @@ function App() {
           path="/tasks"
           element={
             <ProtectedRoute>
-              <MyProgress />
+              <MainLayout>
+                <MyProgress />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
@@ -69,7 +154,9 @@ function App() {
           path="/challenges"
           element={
             <ProtectedRoute>
-              <Challenges />
+              <MainLayout>
+                <Challenges />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
@@ -77,7 +164,9 @@ function App() {
           path="/challenges/:id"
           element={
             <ProtectedRoute>
-              <ChallengeDetail />
+              <MainLayout>
+                <MyProgress />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
@@ -85,7 +174,9 @@ function App() {
           path="/my-progress"
           element={
             <ProtectedRoute>
-              <MyProgress />
+              <MainLayout>
+                <MyProgress />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
@@ -93,7 +184,9 @@ function App() {
           path="/teacher/review"
           element={
             <ProtectedRoute allowedRoles={['teacher', 'admin']}>
-              <TeacherReviewQueue />
+              <MainLayout>
+                <TeacherReviewQueue />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
@@ -101,7 +194,17 @@ function App() {
           path="/leaderboards"
           element={
             <ProtectedRoute>
-              <Leaderboards />
+              <MainLayout>
+                <Leaderboards />
+              </MainLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/dashboard"
+          element={
+            <ProtectedRoute>
+              <DashboardRedirect />
             </ProtectedRoute>
           }
         />
@@ -109,7 +212,9 @@ function App() {
           path="/dashboard/student"
           element={
             <ProtectedRoute requiredRole="student">
-              <StudentDashboard />
+              <MainLayout>
+                <StudentDashboard />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
@@ -117,7 +222,9 @@ function App() {
           path="/dashboard/teacher"
           element={
             <ProtectedRoute allowedRoles={['teacher', 'admin']}>
-              <TeacherDashboard />
+              <MainLayout>
+                <TeacherDashboard />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
@@ -125,12 +232,14 @@ function App() {
           path="/admin"
           element={
             <ProtectedRoute requiredRole="admin">
-              <AdminPanel />
+              <MainLayout>
+                <AdminPanel />
+              </MainLayout>
             </ProtectedRoute>
           }
         />
       </Routes>
-    </Layout>
+    </>
   );
 }
 

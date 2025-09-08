@@ -143,6 +143,9 @@ router.get('/', protect, async (req, res, next) => {
             taskObj.startedAt = taskProgress.startedAt;
             taskObj.completedAt = taskProgress.completedAt;
             taskObj.reflections = taskProgress.reflections;
+            taskObj.teacherFeedback = taskProgress.teacherFeedback;
+            taskObj.validatedAt = taskProgress.validatedAt;
+            taskObj.submittedForReviewAt = taskProgress.submittedForReviewAt;
           } else {
             taskObj.progressStatus = null;
             taskObj.progress = 0;
@@ -193,6 +196,70 @@ router.get(
         data: {
           reviewQueue,
           count: reviewQueue.length,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route GET /api/v1/tasks/submissions
+ * @desc Get task submissions by status for teachers
+ * @access Private (Teacher/Admin)
+ */
+router.get(
+  '/submissions',
+  protect,
+  authorizeRoles('teacher', 'admin'),
+  async (req, res, next) => {
+    try {
+      const { status = 'ready-for-review', limit = 50, page = 1 } = req.query;
+      const teacherId = req.user.role === 'admin' ? null : req.user._id;
+
+      let query = { status };
+
+      // If teacher (not admin), only show their own task submissions
+      if (teacherId) {
+        // Find tasks assigned by this teacher
+        const teacherTasks = await Task.find({ assignedBy: teacherId }).select(
+          '_id'
+        );
+        const teacherTaskIds = teacherTasks.map(task => task._id);
+        query.taskId = { $in: teacherTaskIds };
+      }
+
+      const skip = (parseInt(page) - 1) * parseInt(limit);
+
+      const submissions = await TaskProgress.find(query)
+        .populate({
+          path: 'taskId',
+          select: 'title description points assignedBy createdAt',
+          populate: {
+            path: 'assignedBy',
+            select: 'name email',
+          },
+        })
+        .populate('studentId', 'name email')
+        .populate('validatedBy', 'name email')
+        .sort({ updatedAt: -1, createdAt: -1 })
+        .limit(parseInt(limit))
+        .skip(skip);
+
+      const total = await TaskProgress.countDocuments(query);
+      const totalPages = Math.ceil(total / parseInt(limit));
+
+      res.json({
+        success: true,
+        data: {
+          submissions,
+          pagination: {
+            current: parseInt(page),
+            total: totalPages,
+            count: submissions.length,
+            totalSubmissions: total,
+          },
         },
       });
     } catch (error) {
@@ -948,8 +1015,15 @@ router.patch(
           },
         });
       } else {
-        // Reject
-        await taskProgress.rejectTask(req.user._id, feedback);
+        // Reject - validate feedback is provided
+        if (!feedback || feedback.trim().length === 0) {
+          return res.status(400).json({
+            success: false,
+            message: 'Feedback is required when rejecting a task submission',
+          });
+        }
+
+        await taskProgress.rejectTask(req.user._id, feedback.trim());
 
         res.json({
           success: true,
@@ -965,6 +1039,24 @@ router.patch(
         });
       }
     } catch (error) {
+      // Handle specific validation errors from TaskProgress model
+      if (error.message === 'Feedback is required when rejecting a task') {
+        return res.status(400).json({
+          success: false,
+          message: error.message,
+        });
+      }
+
+      if (
+        error.message === 'Task must be ready for review to reject' ||
+        error.message === 'Task must be ready for review to approve'
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: error.message,
+        });
+      }
+
       next(error);
     }
   }
