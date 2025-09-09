@@ -18,6 +18,8 @@ const leaderboardRoutes = require('./routes/leaderboards');
 const dashboardRoutes = require('./routes/dashboard');
 const taskRoutes = require('./routes/tasks');
 const seedRoutes = require('./routes/seed');
+const rankRoutes = require('./routes/ranks');
+const badgeRoutes = require('./routes/badges');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
@@ -61,6 +63,8 @@ app.use('/api/v1/leaderboards', leaderboardRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/tasks', taskRoutes);
 app.use('/api/v1/seed', seedRoutes);
+app.use('/api/v1/ranks', rankRoutes);
+app.use('/api/v1/badges', badgeRoutes);
 
 // Error handling middleware
 app.use(errors()); // Celebrate validation errors

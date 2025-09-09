@@ -71,6 +71,12 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    rankCode: {
+      type: String,
+      default: 'seedling',
+      lowercase: true,
+      trim: true,
+    },
   },
   {
     timestamps: true,
@@ -88,6 +94,8 @@ const userSchema = new mongoose.Schema(
 userSchema.index({ email: 1 });
 userSchema.index({ schoolId: 1 });
 userSchema.index({ role: 1 });
+userSchema.index({ rankCode: 1 });
+userSchema.index({ xp: -1 }); // For leaderboards
 
 // Virtual for password (not stored in DB)
 userSchema.virtual('password').set(function (password) {

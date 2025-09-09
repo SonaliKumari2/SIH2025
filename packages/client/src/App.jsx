@@ -22,6 +22,7 @@ import Leaderboards from './pages/Leaderboards';
 import StudentDashboard from './pages/StudentDashboard';
 import TeacherDashboard from './pages/TeacherDashboard';
 import AdminPanel from './pages/AdminPanel';
+import Ranks from './pages/Ranks';
 
 // Dashboard redirect component
 const DashboardRedirect = () => {
@@ -196,6 +197,16 @@ function App() {
             <ProtectedRoute>
               <MainLayout>
                 <Leaderboards />
+              </MainLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/ranks"
+          element={
+            <ProtectedRoute>
+              <MainLayout>
+                <Ranks />
               </MainLayout>
             </ProtectedRoute>
           }

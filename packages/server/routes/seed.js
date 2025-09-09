@@ -4,6 +4,8 @@ const { ChallengeTemplate } = require('../models/ChallengeTemplate');
 const { ChallengeInstance } = require('../models/ChallengeInstance');
 const User = require('../models/User');
 const { Task } = require('../models/Task');
+const { seedRanks } = require('../scripts/seedRanks');
+const { seedBadges } = require('../scripts/seedBadges');
 
 const router = express.Router();
 
@@ -252,5 +254,61 @@ router.delete(
   }
 );
 
-module.exports = router;
+/**
+ * @route POST /api/v1/seed/ranks
+ * @desc Seed default rank tiers
+ * @access Private (Admin only)
+ */
+router.post('/ranks', protect, authorize('admin'), async (req, res, next) => {
+  try {
+    await seedRanks();
 
+    res.json({
+      success: true,
+      message: 'Ranks seeded successfully',
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * @route POST /api/v1/seed/all
+ * @desc Seed all default data (ranks, challenges, tasks)
+ * @access Private (Admin only)
+ */
+router.post('/all', protect, authorize('admin'), async (req, res, next) => {
+  try {
+    // Seed ranks and badges first
+    await seedRanks();
+    await seedBadges();
+
+    res.json({
+      success: true,
+      message:
+        'All seed data created successfully. Use individual endpoints to seed challenges and tasks.',
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * @route POST /api/v1/seed/badges
+ * @desc Seed default badges
+ * @access Private (Admin only)
+ */
+router.post('/badges', protect, authorize('admin'), async (req, res, next) => {
+  try {
+    await seedBadges();
+
+    res.json({
+      success: true,
+      message: 'Badges seeded successfully',
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+module.exports = router;

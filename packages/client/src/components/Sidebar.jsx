@@ -9,6 +9,7 @@ import {
   FireIcon,
   BoltIcon,
   ChartPieIcon,
+  StarIcon,
 } from '@heroicons/react/24/outline';
 import {
   HomeIcon as HomeSolid,
@@ -19,6 +20,7 @@ import {
   FireIcon as FireSolid,
   BoltIcon as BoltSolid,
   ChartPieIcon as ChartPieSolid,
+  StarIcon as StarSolid,
 } from '@heroicons/react/24/solid';
 import useAuthStore from '../stores/authStore';
 import useGamificationData from '../hooks/useGamificationData';
@@ -50,6 +52,12 @@ const Sidebar = () => {
         path: '/challenges',
         icon: FireIcon,
         activeIcon: FireSolid,
+      },
+      {
+        name: 'Ranks & Badges',
+        path: '/ranks',
+        icon: StarIcon,
+        activeIcon: StarSolid,
       },
       {
         name: 'Leaderboard',

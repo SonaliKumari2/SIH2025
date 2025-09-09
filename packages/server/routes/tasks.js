@@ -6,6 +6,10 @@ const { Task } = require('../models/Task');
 const { TaskProgress } = require('../models/TaskProgress');
 const User = require('../models/User');
 const { EcoPointTransaction } = require('../models/EcoPointTransaction');
+const { awardXP, awardMultipleXP } = require('../services/awardXP');
+const { XP_REWARDS } = require('../utils/xp');
+const BadgeChecker = require('../services/badgeChecker');
+const mongoose = require('mongoose');
 
 const router = express.Router();
 
@@ -964,56 +968,139 @@ router.patch(
       }
 
       if (action === 'approve') {
-        const basePoints = taskProgress.taskId.points;
-        const baseXP = Math.floor(basePoints * 0.5); // XP is 50% of points
+        // Use transaction to ensure atomicity
+        const session = await mongoose.startSession();
+        session.startTransaction();
 
-        await taskProgress.approveTask(
-          req.user._id,
-          feedback || '',
-          isOutstanding || false,
-          basePoints,
-          baseXP
-        );
+        try {
+          const basePoints = taskProgress.taskId.points;
 
-        // Update user's XP and level
-        const user = await User.findById(taskProgress.studentId._id);
-        const levelResult = user.addXP(taskProgress.xpAwarded);
-        const streakResult = user.updateStreak();
-        await user.save();
+          // Approve the task first
+          await taskProgress.approveTask(
+            req.user._id,
+            feedback || '',
+            isOutstanding || false,
+            basePoints,
+            XP_REWARDS.TASK_APPROVAL // Base XP for approval
+          );
 
-        // Create EcoPoint transaction
-        await EcoPointTransaction.create({
-          userId: taskProgress.studentId._id,
-          points: taskProgress.pointsAwarded,
-          source: 'task_approval',
-          meta: {
-            description: `Task approved: ${taskProgress.taskId.title}${taskProgress.isOutstanding ? ' (Outstanding!)' : ''}`,
+          // Prepare XP awards
+          const xpAwards = [
+            {
+              xp: XP_REWARDS.TASK_APPROVAL,
+              source: 'task_approval',
+              meta: {
+                actionId: `task_approval_${taskProgress._id}`,
+                description: `Task approved: ${taskProgress.taskId.title}`,
+                taskId: taskProgress.taskId._id,
+                progressId: taskProgress._id,
+                reviewedBy: req.user._id,
+              },
+            },
+          ];
+
+          // Add outstanding bonus if applicable
+          if (isOutstanding) {
+            xpAwards.push({
+              xp: XP_REWARDS.OUTSTANDING_BONUS,
+              source: 'outstanding_bonus',
+              meta: {
+                actionId: `outstanding_bonus_${taskProgress._id}`,
+                description: `Outstanding work bonus for: ${taskProgress.taskId.title}`,
+                taskId: taskProgress.taskId._id,
+                progressId: taskProgress._id,
+                reviewedBy: req.user._id,
+              },
+            });
+          }
+
+          // Award XP using the new service
+          const xpResult = await awardMultipleXP(
+            taskProgress.studentId._id,
+            xpAwards
+          );
+
+          // Check for task completion badges
+          const taskBadgeContext = {
+            type: 'task_completion',
             taskId: taskProgress.taskId._id,
-            progressId: taskProgress._id,
-            bonusPoints: taskProgress.bonusPoints,
+            isOutstanding: isOutstanding || false,
             completionTimeHours: taskProgress.completionTimeHours,
-            isOutstanding: taskProgress.isOutstanding,
-            reviewedBy: req.user._id,
-          },
-        });
+          };
 
-        res.json({
-          success: true,
-          message: `Task approved successfully!${isOutstanding ? ' Marked as outstanding.' : ''}`,
-          data: {
-            progressId: taskProgress._id,
-            taskId: taskProgress.taskId._id,
-            studentName: taskProgress.studentId.name,
-            title: taskProgress.taskId.title,
-            status: taskProgress.status,
-            pointsAwarded: taskProgress.pointsAwarded,
-            xpAwarded: taskProgress.xpAwarded,
-            bonusPoints: taskProgress.bonusPoints,
-            isOutstanding: taskProgress.isOutstanding,
-            levelResult,
-            streakResult,
-          },
-        });
+          const taskBadges = await BadgeChecker.checkAndAwardBadges(
+            taskProgress.studentId._id,
+            taskBadgeContext,
+            session
+          );
+
+          // Combine all new badges
+          const allNewBadges = [...(xpResult.newBadges || []), ...taskBadges];
+
+          // Update user's streak
+          const user = await User.findById(taskProgress.studentId._id).session(
+            session
+          );
+          const streakResult = user.updateStreak();
+          await user.save({ session });
+
+          // Create EcoPoint transaction for points (separate from XP)
+          await EcoPointTransaction.create(
+            [
+              {
+                userId: taskProgress.studentId._id,
+                points: taskProgress.pointsAwarded,
+                source: 'task_approval',
+                meta: {
+                  description: `Points awarded for task: ${taskProgress.taskId.title}${taskProgress.isOutstanding ? ' (Outstanding!)' : ''}`,
+                  taskId: taskProgress.taskId._id,
+                  progressId: taskProgress._id,
+                  bonusPoints: taskProgress.bonusPoints,
+                  completionTimeHours: taskProgress.completionTimeHours,
+                  isOutstanding: taskProgress.isOutstanding,
+                  reviewedBy: req.user._id,
+                },
+              },
+            ],
+            { session }
+          );
+
+          await session.commitTransaction();
+
+          res.json({
+            success: true,
+            message: `Task approved successfully!${isOutstanding ? ' Marked as outstanding.' : ''}${xpResult.levelChanged ? ` Level up! Now Level ${xpResult.user.level}.` : ''}${xpResult.rankChanged ? ` Rank up! Now ${xpResult.user.rankCode}.` : ''}`,
+            data: {
+              progressId: taskProgress._id,
+              taskId: taskProgress.taskId._id,
+              studentName: taskProgress.studentId.name,
+              title: taskProgress.taskId.title,
+              status: taskProgress.status,
+              pointsAwarded: taskProgress.pointsAwarded,
+              xpAwarded: xpResult.totalXP,
+              bonusPoints: taskProgress.bonusPoints,
+              isOutstanding: taskProgress.isOutstanding,
+              levelResult: {
+                leveledUp: xpResult.levelChanged,
+                oldLevel: xpResult.levelChanged
+                  ? xpResult.user.level - 1
+                  : xpResult.user.level,
+                newLevel: xpResult.user.level,
+              },
+              rankResult: {
+                rankChanged: xpResult.rankChanged,
+                newRank: xpResult.user.rankCode,
+              },
+              streakResult,
+              newBadges: allNewBadges,
+            },
+          });
+        } catch (error) {
+          await session.abortTransaction();
+          throw error;
+        } finally {
+          session.endSession();
+        }
       } else {
         // Reject - validate feedback is provided
         if (!feedback || feedback.trim().length === 0) {
